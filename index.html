@@ -76,8 +76,18 @@
   <div class="nav">
     <button class="navbtn active" data-v="notes">Visit notes</button>
     <button class="navbtn" data-v="rx">Prescription</button>
+    <span class="spacer" style="flex:1"></span>
+    <button id="signout" class="hide" style="font-size:12px;padding:6px 12px">Sign out</button>
   </div>
 
+  <div id="gate" class="card hide">
+    <label for="codeIn">Access code</label>
+    <div class="row" style="margin-top:0">
+      <input id="codeIn" type="password" autocomplete="off" placeholder="Enter the code you were given" style="max-width:320px">
+      <button class="primary" id="codeGo">Continue</button>
+    </div>
+    <div id="gateMsg" class="small" style="margin-top:8px"></div>
+  </div>
   <div id="viewNotes">
   <div class="banner"><b>Privacy:</b> don't type the patient's full name, address, phone or ID. Use age, sex and initials only, and add the name by hand after copying. Everything generated is a <b>draft for the doctor to review</b> before it is used.</div>
 
@@ -192,7 +202,32 @@
 const $ = id => document.getElementById(id);
 const EXAMPLE = "45M, 3 days cough with yellow phlegm, fever 38.5, no SOB, no chest pain. NKDA. HTN on amlodipine 5 mg OD. BP 130/80, HR 92, RR 20, T 38.2, SpO2 96% RA. Lungs: crackles right base. Dx: community-acquired pneumonia, mild. Plan: amoxicillin-clavulanate 625 mg TID x 7 days, paracetamol 500 mg q6h PRN fever, CXR PA/lateral, CBC. Increase fluids, rest. Return if SOB or fever persists > 3 days. F/U 3 days.";
 
-let sample = null, dictation = null, busy = false, ctrl = null;
+let sample = null, dictation = null, busy = false, ctrl = null, standalone = false;
+const CODE_KEY = "kn_code";
+function getCode(){ try{ return localStorage.getItem(CODE_KEY) || ""; }catch(e){ return ""; } }
+function aiReady(){ return !!sample || (standalone && !!getCode()); }
+
+function parseJSONLoose(t){
+  t = String(t||"").trim().replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"");
+  try { return JSON.parse(t); } catch(e){}
+  const m = t.match(/[\[{][\s\S]*[\]}]/);
+  if (m) { try { return JSON.parse(m[0]); } catch(e){} }
+  throw new Error("The reply wasn't readable. Please try again.");
+}
+async function callAI(prompt, signal){
+  if (sample) return sample.json(prompt, { modelTier: "default", signal, cache: false });
+  const r = await fetch("/api/generate", { method:"POST", signal,
+    headers: { "content-type":"application/json", "x-access-code": getCode() },
+    body: JSON.stringify({ prompt }) });
+  let data = {}; try { data = await r.json(); } catch(e){}
+  if (r.status === 401) { try{localStorage.removeItem(CODE_KEY)}catch(e){} showGate("That access code wasn't accepted."); throw new Error("Access code not accepted."); }
+  if (!r.ok) { const err = new Error(data.error || "Something went wrong. Please try again."); err.code = r.status === 429 ? "rate_limited" : ""; throw err; }
+  return parseJSONLoose(data.text);
+}
+function showGate(msg){
+  $("gate").classList.remove("hide"); $("gateMsg").textContent = msg || "";
+  $("go").disabled = true;
+}
 
 // Remembered conveniences (doctor/clinic line and language), never patient data
 try {
@@ -203,8 +238,11 @@ $("sig").addEventListener("input", () => { try{localStorage.setItem("kn_sig",$("
 $("lang").addEventListener("change", () => { try{localStorage.setItem("kn_lang",$("lang").value)}catch(e){} });
 
 (async () => {
-  try { sample = await claude.use("sample"); } catch(e){ sample = null; }
-  if (!sample) { showErr("The AI part isn't available in this view. Open the page on its own link to use it."); $("go").disabled = true; }
+  try { if (typeof claude !== "undefined") sample = await claude.use("sample"); } catch(e){ sample = null; }
+  if (!sample) {
+    standalone = true;
+    if (getCode()) { $("signout").classList.remove("hide"); } else showGate("");
+  }
   try { dictation = await claude.use("dictation"); } catch(e){ dictation = null; }
   if (dictation) setupMic();
 })();
@@ -273,7 +311,8 @@ ${note}
 }
 
 $("go").onclick = async () => {
-  if (busy || !sample) return;
+  if (busy) return;
+  if (!aiReady()) { showGate("Enter your access code to continue."); return; }
   const note = $("note").value.trim();
   clearErr();
   if (note.length < 15) { showErr("Add a visit note first. Even a few lines is enough."); return; }
@@ -282,7 +321,7 @@ $("go").onclick = async () => {
   ctrl = new AbortController();
   try {
     const lang = $("lang").value;
-    const res = await sample.json(buildPrompt(note, lang, $("spec").value.trim(), $("sig").value.trim()), { modelTier: "default", signal: ctrl.signal, cache: false });
+    const res = await callAI(buildPrompt(note, lang, $("spec").value.trim(), $("sig").value.trim()), ctrl.signal);
     if (!res || typeof res !== "object") throw new Error("Unexpected reply. Please try again.");
     $("chartOut").value = String(res.chart || "");
     $("referralOut").value = String(res.referral || "");
@@ -310,6 +349,15 @@ $("go").onclick = async () => {
     busy = false; $("go").disabled = false; $("go").textContent = "Generate";
   }
 };
+
+// ---------- Access code (standalone mode) ----------
+$("codeGo").onclick = () => {
+  const v = $("codeIn").value.trim(); if (!v) return;
+  try { localStorage.setItem(CODE_KEY, v); } catch(e){}
+  $("codeIn").value = ""; $("gate").classList.add("hide"); $("go").disabled = false; $("signout").classList.remove("hide"); clearErr();
+};
+$("codeIn").addEventListener("keydown", e => { if (e.key === "Enter") $("codeGo").click(); });
+$("signout").onclick = () => { try{localStorage.removeItem(CODE_KEY)}catch(e){} $("signout").classList.add("hide"); showGate(""); };
 
 // ---------- Navigation ----------
 document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
@@ -435,7 +483,7 @@ $("fmtRx").onclick = () => {
 $("fromNote").onclick = async () => {
   const err = $("rxErr"), st = $("rxStatus"); err.classList.add("hide");
   const note = $("note").value.trim();
-  if (!sample) { err.textContent = "The AI part isn't available in this view."; err.classList.remove("hide"); return; }
+  if (!aiReady()) { showGate("Enter your access code to continue."); return; }
   if (note.length < 15) { err.textContent = "Write the visit note on the Visit notes tab first."; err.classList.remove("hide"); return; }
   const btn = $("fromNote"); btn.disabled = true; btn.textContent = "Reading...";
   st.textContent = "Pulling out the medications the doctor wrote."; st.classList.remove("hide");
@@ -448,7 +496,7 @@ VISIT NOTE:
 """
 ${note}
 """`;
-    const res = await sample.json(prompt, { modelTier: "default", cache: false });
+    const res = await callAI(prompt);
     const arr = Array.isArray(res) ? res : [];
     if (!arr.length) { err.textContent = "No medications found in the note."; err.classList.remove("hide"); }
     else {
