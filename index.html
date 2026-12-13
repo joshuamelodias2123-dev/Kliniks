@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Klinika Notes</title>
-<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters, and a third tab calculates IV drip rates and weight-based doses with ready order lines. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
+<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters, and a third tab calculates IV drip rates, weight-based doses, ABG interpretation, eGFR, GCS and AOG with ready order or chart lines. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
@@ -81,7 +81,7 @@
   <div class="nav">
     <button class="navbtn active" data-v="notes">Visit notes</button>
     <button class="navbtn" data-v="rx">Prescription</button>
-    <button class="navbtn" data-v="drips">Drips &amp; doses</button>
+    <button class="navbtn" data-v="drips">Drips &amp; calculators</button>
     <span class="spacer" style="flex:1"></span>
     <button id="signout" class="hide" style="font-size:12px;padding:6px 12px">Sign out</button>
   </div>
@@ -165,7 +165,7 @@
 
     <div class="card">
       <div class="rxgrid">
-        <div><label for="dWt">Patient weight (kg)</label><input id="dWt" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 50"></div>
+        <div><label for="dWt">Patient weight (kg) — used by drips and weight-based calculators</label><input id="dWt" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 50"></div>
       </div>
     </div>
 
@@ -197,7 +197,7 @@
     </div>
 
     <div class="card">
-      <label for="cSel">Other computations</label>
+      <label for="cSel">Calculators</label>
       <select id="cSel"></select>
       <div id="cFields" class="rxgrid" style="margin-top:12px"></div>
       <div id="cNote" class="flags hide" style="margin-top:12px"></div>
@@ -526,7 +526,148 @@ function renderDrip(){
 
 // ---------- Other computations ----------
 const CALCS = [
-  { id:"bicarb", name:"Bicarbonate correction (deficit)", fields:[
+  { id:"abg", name:"ABG analyzer", needsWt:false, fields:[
+      ["ph","pH",""],["pco2","PaCO2 (mmHg)",""],["hco3","HCO3 (mEq/L)",""],
+      ["na","Na (optional, for anion gap)",""],["cl","Cl (optional)",""],["alb","Albumin g/dL (optional)",""]],
+    run(v){
+      const ph=fnum(v.ph), pc=fnum(v.pco2), hc=fnum(v.hco3);
+      if (ph==null || pc==null || hc==null) return { error:"Enter pH, PaCO2 and HCO3." };
+      const lines=[], warn=[], dx=[];
+      const st = ph < 7.35 ? "acidemia" : ph > 7.45 ? "alkalemia" : "normal pH";
+      lines.push(`pH ${fmt(ph,3)}: ${st}`);
+      const lowH = hc < 22, highH = hc > 26, highC = pc > 45, lowC = pc < 35;
+      let primary = [];
+      if (ph < 7.35) { if (lowH) primary.push("metabolic acidosis"); if (highC) primary.push("respiratory acidosis"); }
+      else if (ph > 7.45) { if (highH) primary.push("metabolic alkalosis"); if (lowC) primary.push("respiratory alkalosis"); }
+      else {
+        if (lowH && lowC) primary.push(ph < 7.40 ? "metabolic acidosis" : "respiratory alkalosis");
+        else if (highH && highC) primary.push(ph < 7.40 ? "respiratory acidosis" : "metabolic alkalosis");
+        else if (lowH) primary.push("metabolic acidosis");
+        else if (highH) primary.push("metabolic alkalosis");
+        else if (highC) primary.push("respiratory acidosis");
+        else if (lowC) primary.push("respiratory alkalosis");
+      }
+      if (!primary.length) lines.push("PaCO2 and HCO3 within normal limits");
+      else lines.push("Primary process (by pH): " + primary.join(" + "));
+      if (lowH) {
+        const e = 1.5*hc + 8;
+        lines.push(`Winter's: expected PaCO2 = 1.5 × ${fmt(hc,1)} + 8 = ${fmt(e,1)} (± 2, so ${fmt(e-2,1)}–${fmt(e+2,1)})`);
+        if (pc > e+2) dx.push("metabolic acidosis with concurrent respiratory acidosis (PaCO2 higher than Winter's)");
+        else if (pc < e-2) dx.push("metabolic acidosis with concurrent respiratory alkalosis (PaCO2 lower than Winter's)");
+        else dx.push("metabolic acidosis with appropriate respiratory compensation");
+      }
+      if (highH && primary.includes("metabolic alkalosis")) {
+        const e = 0.7*hc + 21;
+        lines.push(`Metabolic alkalosis: expected PaCO2 = 0.7 × ${fmt(hc,1)} + 21 = ${fmt(e,1)} (± 2)`);
+        if (pc > e+2) dx.push("additional respiratory acidosis (PaCO2 higher than expected)");
+        else if (pc < e-2) dx.push("additional respiratory alkalosis (PaCO2 lower than expected)");
+      }
+      if (highC && primary.includes("respiratory acidosis")) {
+        const d = (pc-40)/10;
+        lines.push(`Respiratory acidosis: expected HCO3 ${fmt(24+1*d,1)} if acute, ${fmt(24+3.5*d,1)} if chronic`);
+        if (hc > 24+3.5*d+2) dx.push("additional metabolic alkalosis (HCO3 above even chronic compensation)");
+        else if (hc < 24+1*d-2) dx.push("additional metabolic acidosis (HCO3 below acute compensation)");
+        else if (Math.abs(hc-(24+1*d)) <= 2) dx.push("consistent with acute respiratory acidosis");
+        else if (Math.abs(hc-(24+3.5*d)) <= 2) dx.push("consistent with chronic respiratory acidosis");
+        else dx.push("between acute and chronic (acute-on-chronic or evolving) respiratory acidosis");
+      }
+      if (lowC && primary.includes("respiratory alkalosis")) {
+        const d = (40-pc)/10;
+        lines.push(`Respiratory alkalosis: expected HCO3 ${fmt(24-2*d,1)} if acute, ${fmt(24-5*d,1)} if chronic`);
+        if (hc < 24-5*d-2) dx.push("additional metabolic acidosis (HCO3 below even chronic compensation)");
+        else if (hc > 24-2*d+2) dx.push("additional metabolic alkalosis (HCO3 above acute compensation)");
+        else if (!lowH || hc >= 22) {
+          if (Math.abs(hc-(24-2*d)) <= 2) dx.push("consistent with acute respiratory alkalosis");
+          else if (Math.abs(hc-(24-5*d)) <= 2) dx.push("consistent with chronic respiratory alkalosis");
+        }
+      }
+      const na=fnum(v.na), cl=fnum(v.cl), alb=fnum(v.alb);
+      let agTxt = "";
+      if (na!=null && cl!=null) {
+        const ag = na - (cl + hc);
+        lines.push(`Anion gap = ${fmt(na,1)} − (${fmt(cl,1)} + ${fmt(hc,1)}) = ${fmt(ag,1)}`);
+        let agc = ag;
+        if (alb!=null) { agc = ag + 2.5*(4-alb); lines.push(`Albumin-corrected AG = ${fmt(ag,1)} + 2.5 × (4 − ${fmt(alb,1)}) = ${fmt(agc,1)}`); }
+        agTxt = `, AG ${fmt(agc,1)}`;
+        if (agc > 12) {
+          dx.push("high anion gap metabolic acidosis");
+          if (hc < 24) {
+            const dr = (agc-12)/(24-hc);
+            lines.push(`Delta ratio = (${fmt(agc,1)} − 12) ÷ (24 − ${fmt(hc,1)}) = ${fmt(dr,2)}`);
+            if (dr < 1) dx.push("possible concurrent normal-gap acidosis (delta ratio < 1)");
+            else if (dr > 2) dx.push("possible concurrent metabolic alkalosis (delta ratio > 2)");
+          }
+        } else if (lowH) dx.push("normal anion gap");
+      }
+      const uniq = [...new Set(dx)];
+      if (uniq.length) lines.push("Suggests: " + uniq.join("; "));
+      warn.push("Interpretation aid only. Correlate with the clinical picture.");
+      const sum = `ABG: pH ${fmt(ph,3)}, PaCO2 ${fmt(pc,1)}, HCO3 ${fmt(hc,1)}${agTxt}. ${st}; ${uniq.length ? uniq.join("; ") : (primary.length ? primary.join(" + ") : "no primary disorder by values")}.`;
+      return { lines, warn, copy: sum };
+    } },
+  { id:"egfr", name:"eGFR (CKD-EPI 2021) and creatinine clearance", needsWt:false, fields:[
+      ["age","Age (years)",""],["sex","Sex","",[["F","Female"],["M","Male"]]],["scr","Serum creatinine",""],
+      ["scru","Creatinine unit","mg/dL",[["mg/dL","mg/dL"],["umol/L","µmol/L"]]]],
+    run(v, wt){
+      const age=fnum(v.age), scrIn=fnum(v.scr);
+      if (!(age>=18) || !(scrIn>0) || !v.sex) return { error:"Enter age (18+), sex and creatinine." };
+      const scr = v.scru === "umol/L" ? scrIn/88.4 : scrIn, f = v.sex === "F";
+      const k = f ? 0.7 : 0.9, a = f ? -0.241 : -0.302;
+      const egfr = 142 * Math.pow(Math.min(scr/k,1), a) * Math.pow(Math.max(scr/k,1), -1.2) * Math.pow(0.9938, age) * (f ? 1.012 : 1);
+      const stage = egfr>=90?"G1":egfr>=60?"G2":egfr>=45?"G3a":egfr>=30?"G3b":egfr>=15?"G4":"G5";
+      const lines = [];
+      if (v.scru === "umol/L") lines.push(`Creatinine ${fmt(scrIn,1)} µmol/L ÷ 88.4 = ${fmt(scr,2)} mg/dL`);
+      lines.push(`eGFR (CKD-EPI 2021) = ${fmt(egfr,0)} mL/min/1.73m² (stage ${stage})`);
+      let crcl = null;
+      if (wt > 0) { crcl = (140-age)*wt/(72*scr)*(f?0.85:1); lines.push(`CrCl (Cockcroft-Gault) = (140 − ${fmt(age,0)}) × ${fmt(wt,1)} kg ÷ (72 × ${fmt(scr,2)})${f?" × 0.85":""} = ${fmt(crcl,0)} mL/min`); }
+      else lines.push("Enter weight at the top to also get Cockcroft-Gault creatinine clearance.");
+      return { lines, warn:["Uses the weight entered at the top (actual body weight) for CrCl."].filter(() => wt>0),
+        copy:`Crea ${fmt(scrIn,2)} ${v.scru === "umol/L" ? "µmol/L" : "mg/dL"}: eGFR ${fmt(egfr,0)} mL/min/1.73m² (CKD-EPI 2021, ${stage})${crcl!=null ? `, CrCl ${fmt(crcl,0)} mL/min (Cockcroft-Gault, wt ${fmt(wt,1)} kg)` : ""}.` };
+    } },
+  { id:"gcs", name:"Glasgow Coma Scale", needsWt:false, fields:[
+      ["e","Eye opening","",[["4","4 Spontaneous"],["3","3 To voice"],["2","2 To pain"],["1","1 None"]]],
+      ["vb","Verbal","",[["5","5 Oriented"],["4","4 Confused"],["3","3 Inappropriate words"],["2","2 Incomprehensible sounds"],["1","1 None"],["T","T Intubated"]]],
+      ["m","Motor","",[["6","6 Obeys commands"],["5","5 Localizes pain"],["4","4 Withdraws from pain"],["3","3 Abnormal flexion"],["2","2 Extension"],["1","1 None"]]]],
+    run(v){
+      if (!v.e || !v.vb || !v.m) return { error:"Pick eye, verbal and motor responses." };
+      const e=+v.e, m=+v.m, t = v.vb === "T", vb = t ? 0 : +v.vb, tot = e+vb+m;
+      const totTxt = t ? `${tot}T` : String(tot);
+      const sev = t ? "verbal not testable (intubated)" : tot<=8 ? "severe (≤8)" : tot<=12 ? "moderate (9–12)" : "mild (13–15)";
+      return { lines:[`E${e} + V${t?"T":vb} + M${m} = GCS ${totTxt}`, `Severity: ${sev}`], copy:`GCS ${totTxt} (E${e}V${t?"T":vb}M${m})` };
+    } },
+  { id:"aog", name:"AOG and EDD (LMP or ultrasound)", needsWt:false, fields:[
+      ["lmp","LMP","",null,"date"],["usd","Ultrasound date (optional)","",null,"date"],
+      ["usw","AOG at ultrasound: weeks",""],["usdd","AOG at ultrasound: days",""],["asof","As of date (blank = today)","",null,"date"]],
+    run(v){
+      const D = s => { if (!s) return null; const [y,mo,d] = s.split("-").map(Number); return Date.UTC(y,mo-1,d); };
+      const day = 864e5, show = t => new Date(t).toLocaleDateString("en-US",{timeZone:"UTC",month:"short",day:"numeric",year:"numeric"});
+      const wd = n => `${Math.floor(n/7)} ${n%7}/7 weeks`;
+      const now = new Date(), asof = D(v.asof) ?? Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      const lines = [], parts = [];
+      const lmp = D(v.lmp);
+      if (lmp != null) {
+        const days = Math.round((asof - lmp)/day);
+        const t = new Date(lmp + 7*day); const y = t.getUTCFullYear(), mo = t.getUTCMonth() + 9, dd = t.getUTCDate();
+        const last = new Date(Date.UTC(y, mo+1, 0)).getUTCDate();
+        const edd = Date.UTC(y, mo, Math.min(dd, last));
+        if (days < 0) return { error:"LMP is after the 'as of' date." };
+        lines.push(`By LMP: AOG ${wd(days)} as of ${show(asof)}; EDD ${show(edd)} (Naegele's rule)`);
+        parts.push(`AOG ${wd(days)} by LMP (LMP ${show(lmp)}, EDD ${show(edd)})`);
+      }
+      const usd = D(v.usd), w = fnum(v.usw), dd2 = fnum(v.usdd) || 0;
+      if (usd != null && w != null) {
+        const at = Math.round(w*7 + dd2), days = at + Math.round((asof - usd)/day), edd = usd + (280 - at)*day;
+        lines.push(`By ultrasound: AOG ${wd(days)} as of ${show(asof)}; EDD ${show(edd)}`);
+        parts.push(`AOG ${wd(days)} by UTZ (${fmt(w,0)} ${fmt(dd2,0)}/7 on ${show(usd)}, EDD ${show(edd)})`);
+        if (lmp != null) {
+          const byL = Math.round((asof - lmp)/day), diff = Math.abs(byL - days);
+          lines.push(`LMP vs ultrasound differ by ${diff} day${diff===1?"":"s"}`);
+        }
+      }
+      if (!lines.length) return { error:"Enter an LMP, or an ultrasound date with the AOG on that scan." };
+      return { lines, copy: parts.join("; ") + "." };
+    } },
+  { id:"bicarb", needsWt:true, name:"Bicarbonate correction (deficit)", fields:[
       ["actual","Actual HCO3 (mEq/L)",""],["desired","Desired HCO3 (mEq/L)",""],["vial","NaHCO3 vial (mEq/mL)","1"],
       ["fvol","24-h fluid volume (cc)",""],["ftype","24-h fluid","D5W/PNSS"]],
     run(v, wt){
@@ -537,27 +678,27 @@ const CALCS = [
       return { lines:[`Deficit = (${fmt(d,1)} − ${fmt(a,1)}) × ${fmt(wt,1)} kg × 0.4 = ${fmt(def,1)} mEq`, `Correct half now: ${fmt(half,1)} mEq = ${fmt(half/s,1)} cc of ${fmt(s,2)} mEq/mL`],
         order:`NaHCO3 ${fmt(half,1)} mEq (${fmt(half/s,1)} cc), 1:1 dilution, IV bolus now. Then ${v.ftype || "[fluid]"} ${fnum(v.fvol) ? fmt(fnum(v.fvol),0) : "[___]"} cc + NaHCO3 ${fmt(half,1)} mEq to run in 24 hours.` };
     } },
-  { id:"maint", name:"Maintenance fluids (Holliday-Segar)", fields:[["ftype","Fluid","[fluid]"]],
+  { id:"maint", needsWt:true, name:"Maintenance fluids (Holliday-Segar)", fields:[["ftype","Fluid","[fluid]"]],
     run(v, wt){
       const day = Math.min(wt,10)*100 + Math.min(Math.max(wt-10,0),10)*50 + Math.max(wt-20,0)*20;
       return { lines:[`First 10 kg × 100 + next 10 kg × 50 + each kg over 20 × 20 = ${fmt(day,0)} cc/day`, `${fmt(day,0)} ÷ 24 = ${fmt(day/24,1)} cc/hr`],
         order:`IVF ${v.ftype || "[fluid]"} ${fmt(day,0)} cc/day at ${fmt(day/24,1)} cc/hr (Holliday-Segar, wt ${fmt(wt,1)} kg).` };
     } },
-  { id:"parkland", name:"Burns: Parkland formula", fields:[["tbsa","% TBSA burned",""]],
+  { id:"parkland", needsWt:true, name:"Burns: Parkland formula", fields:[["tbsa","% TBSA burned",""]],
     run(v, wt){
       const t=fnum(v.tbsa); if (!(t>0)) return { error:"Enter % TBSA." };
       const tot=4*t*wt, h=tot/2;
       return { lines:[`4 cc × ${fmt(t,1)}% × ${fmt(wt,1)} kg = ${fmt(tot,0)} cc in 24 h`, `First 8 h: ${fmt(h,0)} cc (${fmt(h/8,0)} cc/hr). Next 16 h: ${fmt(h,0)} cc (${fmt(h/16,0)} cc/hr)`],
         order:`Lactated Ringer's ${fmt(tot,0)} cc over 24 h from time of burn: ${fmt(h,0)} cc over the first 8 h (${fmt(h/8,0)} cc/hr), then ${fmt(h,0)} cc over the next 16 h (${fmt(h/16,0)} cc/hr).` };
     } },
-  { id:"phenytoin", name:"Phenytoin loading dose", fields:[["mgkg","mg/kg","15"],["mins","Run over (minutes)","30"]],
+  { id:"phenytoin", needsWt:true, name:"Phenytoin loading dose", fields:[["mgkg","mg/kg","15"],["mins","Run over (minutes)","30"]],
     run(v, wt){
       const mk_=fnum(v.mgkg), m=fnum(v.mins); if (!(mk_>0)) return { error:"Enter mg/kg." };
       const dose=mk_*wt, lines=[`${fmt(mk_,1)} mg/kg × ${fmt(wt,1)} kg = ${fmt(dose,0)} mg`], warn=[];
       if (m>0) { lines.push(`${fmt(dose,0)} mg over ${fmt(m,0)} min = ${fmt(dose/m,1)} mg/min`); if (dose/m > 50) warn.push("Above 50 mg/min, the commonly cited adult maximum infusion rate. Check before ordering."); }
       return { lines, warn, order:`Phenytoin ${fmt(dose,0)} mg, 1:1 dilution with PNSS, IV to run in ${m>0 ? fmt(m,0) : "[__]"} mins.` };
     } },
-  { id:"mannitol", name:"Mannitol", fields:[["gkg","g/kg (your notes: 0.5–1)",""],["pct","Concentration (%)","20"]],
+  { id:"mannitol", needsWt:true, name:"Mannitol", fields:[["gkg","g/kg (your notes: 0.5–1)",""],["pct","Concentration (%)","20"]],
     run(v, wt){
       const g=fnum(v.gkg), p=fnum(v.pct); if (!(g>0) || !(p>0)) return { error:"Enter g/kg and concentration." };
       const grams=g*wt, cc=grams/(p/100), warn=[];
@@ -566,12 +707,14 @@ const CALCS = [
         order:`Mannitol ${fmt(p,1)}% ${fmt(cc,0)} cc (${fmt(grams,1)} g) IV [rate / frequency].` };
     } }
 ];
-let calcOrder = "";
+let calcOrder = "", calcCopy = "";
 function buildCalc(){
   const c = CALCS.find(x => x.id === $("cSel").value), box = $("cFields"); box.textContent = "";
-  c.fields.forEach(([k,label,def]) => {
+  c.fields.forEach(([k,label,def,opts,type]) => {
     const w = mk("div"); const l = mk("label","",{textContent:label}); l.htmlFor = "cf_"+k;
-    const i = mk("input","",{id:"cf_"+k, value:def}); i.addEventListener("input", renderCalc);
+    let i;
+    if (opts) { i = mk("select","",{id:"cf_"+k}); i.appendChild(mk("option","",{value:"", textContent:"Select…"})); opts.forEach(([val,t]) => i.appendChild(mk("option","",{value:val, textContent:t}))); i.value = def; i.addEventListener("change", renderCalc); }
+    else { i = mk("input","",{id:"cf_"+k, value:def}); if (type) i.type = type; else { i.inputMode = "decimal"; } i.addEventListener("input", renderCalc); i.addEventListener("change", renderCalc); }
     w.appendChild(l); w.appendChild(i); box.appendChild(w);
   });
   renderCalc();
@@ -582,17 +725,21 @@ function renderCalc(){
   const out = $("cOut"); out.textContent = ""; calcOrder = "";
   const line = (t, cls) => { const d = mk("div", cls||""); d.textContent = t; out.appendChild(d); };
   const wt = fnum($("dWt").value);
-  if (!(wt > 0)) { line("Enter the patient's weight at the top.", "warn"); return; }
+  calcCopy = "";
+  $("cAdd").classList.toggle("hide", !c.needsWt);
+  $("cCopy").textContent = c.needsWt ? "Copy order" : "Copy result";
+  if (c.needsWt && !(wt > 0)) { line("Enter the patient's weight at the top.", "warn"); return; }
   const r = c.run(v, wt);
   if (r.error) { line(r.error, "warn"); return; }
   r.lines.forEach(t => line(t));
   (r.warn||[]).forEach(t => line(t, "warn"));
-  calcOrder = r.order; line("Order: " + calcOrder, "order");
+  if (r.order) { calcOrder = r.order; line("Order: " + calcOrder, "order"); }
+  if (r.copy) { calcCopy = r.copy; line("For the chart: " + calcCopy, "order"); }
 }
 (function initCalcs(){
   CALCS.forEach(c => $("cSel").appendChild(mk("option","",{value:c.id, textContent:c.name})));
   $("cSel").onchange = buildCalc;
-  $("cCopy").onclick = () => copyText(calcOrder, $("cMsg"));
+  $("cCopy").onclick = () => copyText(calcOrder || calcCopy, $("cMsg"));
   $("cAdd").onclick = () => addOrder(calcOrder, $("cMsg"));
   buildCalc();
 })();
