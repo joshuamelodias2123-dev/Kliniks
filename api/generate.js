@@ -26,9 +26,24 @@ module.exports = async function handler(req, res) {
   if (arr.length >= LIMIT) return res.status(429).json({ error: "Too many requests. Try again later." });
   arr.push(now); hits.set(code, arr);
 
-  const prompt = req.body && req.body.prompt;
-  if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 12000) {
-    return res.status(400).json({ error: "Bad request." });
+  const body = req.body || {};
+  let messages;
+  if (Array.isArray(body.messages)) {
+    const m = body.messages;
+    const okShape = m.length >= 1 && m.length <= 40 && m.every((x, i) =>
+      x && typeof x.content === "string" && x.content.length > 0 &&
+      x.role === (i % 2 === 0 ? "user" : "assistant"));
+    const total = okShape ? m.reduce((n, x) => n + x.content.length, 0) : 0;
+    if (!okShape || m[m.length - 1].role !== "user" || total > 30000) {
+      return res.status(400).json({ error: "Bad request." });
+    }
+    messages = m.map(x => ({ role: x.role, content: x.content }));
+  } else {
+    const prompt = body.prompt;
+    if (typeof prompt !== "string" || prompt.length < 20 || prompt.length > 12000) {
+      return res.status(400).json({ error: "Bad request." });
+    }
+    messages = [{ role: "user", content: prompt }];
   }
 
   try {
@@ -42,13 +57,13 @@ module.exports = async function handler(req, res) {
       body: JSON.stringify({
         model: process.env.CLAUDE_MODEL || "claude-sonnet-5-5",
         max_tokens: 6000,
-        messages: [{ role: "user", content: prompt }]
+        messages
       })
     });
     if (!r.ok) return res.status(502).json({ error: "The AI service returned an error (" + r.status + ")." });
     const data = await r.json();
     const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
-    // Note text is never logged or stored here.
+    // Note text and questions are never logged or stored here.
     return res.status(200).json({ text });
   } catch (e) {
     return res.status(502).json({ error: "Could not reach the AI service." });

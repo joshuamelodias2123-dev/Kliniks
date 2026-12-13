@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Klinika Notes</title>
-<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters, and a third tab calculates IV drip rates, weight-based doses, ABG interpretation, eGFR, GCS and AOG with ready order or chart lines. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
+<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters, a third tab calculates IV drip rates, weight-based doses, ABG interpretation, eGFR, GCS and AOG with ready order or chart lines, and an Ask tab answers clinical questions in a chat. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
@@ -65,6 +65,10 @@
   .calcout .warn{color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 10px}
   .calcout .order{margin-top:6px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
   .nav{flex-wrap:wrap}
+  .qa{margin-bottom:12px}
+  .qa .q{font-weight:600;white-space:pre-wrap}
+  .qa .a{white-space:pre-wrap;font-size:14.5px;line-height:1.55;margin-top:8px}
+  .qa .meta{display:flex;align-items:center;gap:8px;margin-top:8px}
   @media(min-width:760px){ .tabs{display:none!important} #results{display:grid;grid-template-columns:1fr;gap:0} }
 </style>
 </head>
@@ -82,6 +86,7 @@
     <button class="navbtn active" data-v="notes">Visit notes</button>
     <button class="navbtn" data-v="rx">Prescription</button>
     <button class="navbtn" data-v="drips">Drips &amp; calculators</button>
+    <button class="navbtn" data-v="ask">Ask</button>
     <span class="spacer" style="flex:1"></span>
     <button id="signout" class="hide" style="font-size:12px;padding:6px 12px">Sign out</button>
   </div>
@@ -210,6 +215,22 @@
     </div>
   </div>
 
+  <div id="viewAsk" class="hide">
+    <div class="banner"><b>Clinical Q&amp;A for doctors.</b> Answers come from an AI and can be wrong or out of date. Treat them as a starting point, and check doses against the drug label and your hospital protocol. Don't include patient names or ID numbers in questions. Chats are not saved.</div>
+    <div id="askLog"></div>
+    <div class="card">
+      <label for="askIn">Your question</label>
+      <textarea id="askIn" style="min-height:90px" placeholder="e.g. First-line antibiotics for community-acquired pneumonia in an adult outpatient without comorbidities?"></textarea>
+      <div class="row">
+        <button class="primary" id="askGo">Ask</button>
+        <button id="askNew">New chat</button>
+        <span class="spacer"></span>
+        <span class="small">Follow-up questions keep the context of this chat.</span>
+      </div>
+      <div id="askErr" class="err hide"></div>
+    </div>
+  </div>
+
   <div id="viewRx" class="hide">
     <div class="banner"><b>The doctor decides every drug, dose and duration.</b> This page only formats what you enter into a clean prescription. It does not check doses or interactions. Patient details typed here stay on this page and are not sent anywhere. Use generic names where required.</div>
 
@@ -275,15 +296,22 @@ function parseJSONLoose(t){
   if (m) { try { return JSON.parse(m[0]); } catch(e){} }
   throw new Error("The reply wasn't readable. Please try again.");
 }
-async function callAI(prompt, signal){
-  if (sample) return sample.json(prompt, { modelTier: "default", signal, cache: false });
+async function postAI(body, signal){
   const r = await fetch("/api/generate", { method:"POST", signal,
     headers: { "content-type":"application/json", "x-access-code": getCode() },
-    body: JSON.stringify({ prompt }) });
+    body: JSON.stringify(body) });
   let data = {}; try { data = await r.json(); } catch(e){}
   if (r.status === 401) { try{localStorage.removeItem(CODE_KEY)}catch(e){} showGate("That access code wasn't accepted."); throw new Error("Access code not accepted."); }
   if (!r.ok) { const err = new Error(data.error || "Something went wrong. Please try again."); err.code = r.status === 429 ? "rate_limited" : ""; throw err; }
-  return parseJSONLoose(data.text);
+  return String(data.text || "");
+}
+async function callAI(prompt, signal){
+  if (sample) return sample.json(prompt, { modelTier: "default", signal, cache: false });
+  return parseJSONLoose(await postAI({ prompt }, signal));
+}
+async function callAIChat(messages, signal){
+  if (sample) { const r = await sample(messages, { modelTier: "default", signal, cache: false }); return String((r && r.text) || ""); }
+  return postAI({ messages }, signal);
 }
 function showGate(msg){
   $("gate").classList.remove("hide"); $("gateMsg").textContent = msg || "";
@@ -765,12 +793,71 @@ function addOrder(t, msgEl){
   setTimeout(() => msgEl.textContent = "", 4000);
 }
 
+// ---------- Ask (clinical Q&A) ----------
+const ASK_INSTR = `You are a clinical reference assistant for licensed physicians practising in the Philippines. Answer the physician's question accurately and concisely.
+
+Rules:
+- Be direct. Lead with the answer, then the key reasoning. Keep it under about 300 words unless the question needs more.
+- Plain text only. Short lines; use "- " for bullets. No markdown headings, bold, or tables.
+- If you are not sure, or if evidence or guidelines are mixed, say so plainly. Never guess presented as fact.
+- Never invent studies, statistics, guideline numbers, years, quotes or links. Name a guideline body (for example PSMID, PCP, PPS, WHO, IDSA) only when you are confident it covers the point, and say which edition or year only if you are sure.
+- For any dose, give usual adult dosing only when you are confident, note renal or hepatic adjustment when relevant, and end with "Verify dose against the product label and your hospital protocol."
+- Prefer generic names. Note when Philippine practice, PhilHealth coverage, or local drug availability may differ, if relevant.
+- If the question describes a specific patient, answer for that scenario but remind the doctor that clinical judgement and the full picture decide.
+- If something sounds like an emergency, say what needs to happen first.
+- Don't ask for or repeat patient names or ID numbers.`;
+const askHist = [];  // [{q, a}]
+let askBusy = false, askCtrl = null;
+function askMessages(nextQ){
+  const pairs = askHist.slice(); let total = nextQ.length, keep = [];
+  for (let i = pairs.length - 1; i >= 0; i--) { const n = pairs[i].q.length + pairs[i].a.length; if (total + n > 18000) break; total += n; keep.unshift(pairs[i]); }
+  const msgs = [];
+  keep.forEach(p => { msgs.push({ role:"user", content:p.q }); msgs.push({ role:"assistant", content:p.a }); });
+  msgs.push({ role:"user", content: nextQ });
+  msgs[0] = { role:"user", content: ASK_INSTR + "\n\nQuestion:\n" + msgs[0].content };
+  return msgs;
+}
+function askRender(){
+  const log = $("askLog"); log.textContent = "";
+  askHist.forEach(p => {
+    const c = mk("div","card qa");
+    const q = mk("div","q"); q.textContent = p.q; c.appendChild(q);
+    const a = mk("div","a"); a.textContent = p.a; c.appendChild(a);
+    if (p.a && !p.pending) {
+      const m = mk("div","meta"); const b = mk("button","",{textContent:"Copy answer"}); const s_ = mk("span","small");
+      b.onclick = () => copyText(p.a, s_); m.appendChild(b); m.appendChild(s_); c.appendChild(m);
+    }
+    log.appendChild(c);
+  });
+}
+$("askGo").onclick = async () => {
+  if (askBusy) return;
+  const q = $("askIn").value.trim(), err = $("askErr"); err.classList.add("hide");
+  if (q.length < 5) { err.textContent = "Type a question first."; err.classList.remove("hide"); return; }
+  if (!aiReady()) { showGate("Enter your access code to continue."); window.scrollTo(0,0); return; }
+  const msgs = askMessages(q);
+  const entry = { q, a:"Thinking…", pending:true }; askHist.push(entry); askRender();
+  askBusy = true; $("askGo").disabled = true; $("askGo").textContent = "Answering…"; askCtrl = new AbortController();
+  try {
+    const a = (await callAIChat(msgs, askCtrl.signal)).trim();
+    if (!a) throw new Error("Empty answer. Please try again.");
+    entry.a = a; entry.pending = false; $("askIn").value = "";
+  } catch(e) {
+    askHist.pop();
+    err.textContent = e && e.code === "rate_limited" ? "Too many requests right now. Wait a minute and try again." : ((e && e.message) || "Something went wrong. Please try again.");
+    err.classList.remove("hide");
+  } finally { askBusy = false; $("askGo").disabled = false; $("askGo").textContent = "Ask"; askRender(); }
+};
+$("askIn").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("askGo").click(); });
+$("askNew").onclick = () => { if (askCtrl) try{askCtrl.abort()}catch(e){} askHist.length = 0; askRender(); $("askErr").classList.add("hide"); $("askIn").value = ""; };
+
 // ---------- Navigation ----------
 document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
   document.querySelectorAll(".navbtn").forEach(x => x.classList.toggle("active", x === b));
   $("viewNotes").classList.toggle("hide", b.dataset.v !== "notes");
   $("viewRx").classList.toggle("hide", b.dataset.v !== "rx");
   $("viewDrips").classList.toggle("hide", b.dataset.v !== "drips");
+  $("viewAsk").classList.toggle("hide", b.dataset.v !== "ask");
 });
 
 // ---------- Prescription ----------
