@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Klinika Notes</title>
-<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, and plain-language patient instructions in English, Tagalog, Bisaya or Taglish. A second tab formats a prescription from drugs the doctor enters. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
+<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
@@ -69,7 +69,7 @@
     <div class="logo">K</div>
     <div>
       <h1>Klinika Notes</h1>
-      <div class="sub">Visit note in. Chart entry, referral letter and patient instructions out.</div>
+      <div class="sub">Visit note in. Chart entry, referral letter, patient instructions and doctor's orders out.</div>
     </div>
   </header>
 
@@ -131,6 +131,7 @@
     <button class="tab active" data-t="chart">Chart entry</button>
     <button class="tab" data-t="referral">Referral letter</button>
     <button class="tab" data-t="instr">Patient instructions</button>
+    <button class="tab" data-t="orders">Doctor's orders</button>
   </div>
 
   <div id="results" class="hide">
@@ -145,6 +146,10 @@
     <div class="card out" data-p="instr">
       <div class="out-head"><h2 id="instrTitle">Patient instructions</h2><button data-copy="instrOut">Copy</button></div>
       <textarea id="instrOut"></textarea>
+    </div>
+    <div class="card out" data-p="orders">
+      <div class="out-head"><h2>Doctor's orders</h2><button data-copy="ordersOut">Copy</button></div>
+      <textarea id="ordersOut" style="min-height:320px"></textarea>
     </div>
   </div>
   </div>
@@ -300,9 +305,11 @@ DOCUMENT 2, "referral": a professional referral letter in English. ${spec ? "Add
 
 DOCUMENT 3, "instructions": plain-language instructions for the patient, written in ${lang}. Sixth-grade reading level, warm and respectful, short sentences, and use "po" style courtesy where natural for Tagalog or Bisaya. Sections: what you have, your medicines (name, how much, how often, how long, in everyday words, e.g. "umaga, tanghali, gabi" or equivalent in the chosen language), what to do at home, when to come back or go to the ER (warning signs), and follow-up date. Medicine names stay in their original form. If the language is English, keep it simple and friendly.
 
+DOCUMENT 4, "orders": a Doctor's Orders sheet as used on Philippine hospital order sheets, in English. Start with "DOCTOR'S ORDERS", then "Date/Time: [date/time]" and "Patient: [patient name], <age/sex if given>". Then numbered orders, one per line, grouped in this order where present: admission/disposition and service, diet, IV fluids (type, volume, rate exactly as written), medications (generic name, dose, route, frequency, duration exactly as written), laboratory and imaging, monitoring (vital signs, CBG, FHT, I&O and so on), nursing care, referrals, and "Refer accordingly" style standing orders only if written. Use ONLY orders written in the note's plan; never add an order, drug, dose, rate, test or monitoring frequency the doctor did not write. If the note has no plan, write "[no orders written in the note]". End with a blank line, then "____________________" and ${sig ? sig : "[Doctor name], MD"}.
+
 Also return "missing": an array of short strings (in English) listing placeholders you left and any questions for the doctor. Use an empty array if none.
 
-Respond with ONLY a JSON object, no markdown fences, exactly these keys: {"chart": string, "referral": string, "instructions": string, "missing": string[]}. Inside strings use \\n for line breaks and plain text only.
+Respond with ONLY a JSON object, no markdown fences, exactly these keys: {"chart": string, "referral": string, "instructions": string, "orders": string, "missing": string[]}. Inside strings use \\n for line breaks and plain text only.
 
 VISIT NOTE:
 """
@@ -317,7 +324,7 @@ $("go").onclick = async () => {
   clearErr();
   if (note.length < 15) { showErr("Add a visit note first. Even a few lines is enough."); return; }
   busy = true; $("go").disabled = true; $("go").textContent = "Writing...";
-  setStatus("Drafting the chart entry, referral letter and patient instructions. This takes about 15 to 30 seconds.");
+  setStatus("Drafting the chart entry, referral letter, patient instructions and doctor's orders. This takes about 15 to 30 seconds.");
   ctrl = new AbortController();
   try {
     const lang = $("lang").value;
@@ -326,6 +333,7 @@ $("go").onclick = async () => {
     $("chartOut").value = String(res.chart || "");
     $("referralOut").value = String(res.referral || "");
     $("instrOut").value = String(res.instructions || "");
+    $("ordersOut").value = String(res.orders || "");
     $("instrTitle").textContent = "Patient instructions (" + lang + ")";
     const miss = Array.isArray(res.missing) ? res.missing.filter(Boolean) : [];
     const box = $("flagsBox"); box.textContent = "";

@@ -41,7 +41,7 @@ module.exports = async function handler(req, res) {
       },
       body: JSON.stringify({
         model: process.env.CLAUDE_MODEL || "claude-sonnet-5-5",
-        max_tokens: 4000,
+        max_tokens: 6000,
         messages: [{ role: "user", content: prompt }]
       })
     });
