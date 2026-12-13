@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Klinika Notes</title>
+<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, and plain-language patient instructions in English, Tagalog, Bisaya or Taglish. A second tab formats a prescription from drugs the doctor enters. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#f6f8f7; --card:#fff; --ink:#14201c; --muted:#5b6b65; --line:#dfe7e3;
+    --brand:#0f7b6c; --brand-ink:#fff; --brand-soft:#e3f3ef; --warn:#8a5a00; --warn-bg:#fff6df;
+    --err:#a3262a; --err-bg:#fdeaea;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#0f1715; --card:#18231f; --ink:#e8f0ed; --muted:#9bb0a8; --line:#2a3a35;
+      --brand:#2fb5a0; --brand-ink:#062a24; --brand-soft:#17332d; --warn:#f2c46b; --warn-bg:#2e2512;
+      --err:#ff8f92; --err-bg:#3a1a1b; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+  .logo{width:38px;height:38px;border-radius:10px;background:var(--brand);color:var(--brand-ink);display:grid;place-items:center;font-weight:700;font-size:20px}
+  h1{font-size:20px;margin:0}
+  .sub{color:var(--muted);font-size:13px}
+  .banner{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:16px}
+  label{display:block;font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:0 0 6px}
+  textarea,input,select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  textarea:focus,input:focus,select:focus{outline:2px solid var(--brand);outline-offset:1px}
+  #note{min-height:170px;resize:vertical}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  button{font:inherit;font-weight:600;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:9px 14px;cursor:pointer}
+  button:hover{border-color:var(--brand)}
+  button.primary{background:var(--brand);color:var(--brand-ink);border-color:var(--brand);padding:11px 20px}
+  button:disabled{opacity:.55;cursor:wait}
+  button.mic.on{background:var(--err-bg);color:var(--err);border-color:var(--err)}
+  .spacer{flex:1}
+  .out-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .out-head h2{font-size:15px;margin:0;flex:1}
+  .out textarea{min-height:200px;background:var(--card);font-size:14px}
+  .tabs{display:none;gap:6px;margin-bottom:12px;flex-wrap:wrap}
+  .tab{padding:7px 14px;border-radius:999px;font-size:13px}
+  .tab.active{background:var(--brand-soft);border-color:var(--brand);color:var(--brand)}
+  .status{margin-top:12px;font-size:13px;color:var(--muted)}
+  .err{background:var(--err-bg);color:var(--err);padding:10px 14px;border-radius:10px;font-size:13px;margin-top:12px}
+  .flags{background:var(--warn-bg);color:var(--warn);padding:10px 14px;border-radius:10px;font-size:13px;margin-bottom:12px}
+  .flags ul{margin:4px 0 0 18px;padding:0}
+  .hide{display:none!important}
+  .small{font-size:12px;color:var(--muted)}
+  .nav{display:flex;gap:6px;margin-bottom:16px}
+  .navbtn{border-radius:999px;padding:8px 18px}
+  .navbtn.active{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+  .rxrow{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;background:var(--bg)}
+  .rxgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .rxgrid .wide{grid-column:1/-1}
+  .rxhead{display:flex;align-items:center;margin-bottom:8px;font-weight:600;font-size:13px}
+  .rxhead .spacer{flex:1}
+  .rxhead button{padding:4px 10px;font-size:12px}
+  #rxOut{min-height:340px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:var(--card)}
+  @media(min-width:760px){ .tabs{display:none!important} #results{display:grid;grid-template-columns:1fr;gap:0} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">K</div>
+    <div>
+      <h1>Klinika Notes</h1>
+      <div class="sub">Visit note in. Chart entry, referral letter and patient instructions out.</div>
+    </div>
+  </header>
+
+  <div class="nav">
+    <button class="navbtn active" data-v="notes">Visit notes</button>
+    <button class="navbtn" data-v="rx">Prescription</button>
+  </div>
+
+  <div id="viewNotes">
+  <div class="banner"><b>Privacy:</b> don't type the patient's full name, address, phone or ID. Use age, sex and initials only, and add the name by hand after copying. Everything generated is a <b>draft for the doctor to review</b> before it is used.</div>
+
+  <div class="card">
+    <label for="note">Visit note (type or dictate, shorthand is fine)</label>
+    <textarea id="note" placeholder="Example: 45M, 3 days cough with yellow phlegm, fever 38.5, no SOB. BP 130/80, HR 92, RR 20, T 38.2, lungs: crackles right base. Dx: community-acquired pneumonia, mild. Plan: amoxicillin-clavulanate 625 mg TID x 7 days, paracetamol PRN, CXR, follow-up 3 days."></textarea>
+    <div class="grid">
+      <div>
+        <label for="lang">Patient instructions language</label>
+        <select id="lang">
+          <option value="English">English</option>
+          <option value="Tagalog">Tagalog</option>
+          <option value="Bisaya (Cebuano)">Bisaya (Cebuano)</option>
+          <option value="Taglish">Taglish</option>
+        </select>
+      </div>
+      <div>
+        <label for="spec">Refer to (specialty / doctor)</label>
+        <input id="spec" placeholder="e.g. Pulmonology, or Dr. Reyes">
+      </div>
+      <div>
+        <label for="sig">Doctor name / clinic (for letter signature)</label>
+        <input id="sig" placeholder="Dr. Juan Dela Cruz, MD, clinic name">
+      </div>
+    </div>
+    <div class="row">
+      <button class="primary" id="go">Generate</button>
+      <button class="mic hide" id="mic">Dictate</button>
+      <button id="example">Use example</button>
+      <button id="clear">Clear</button>
+      <span class="spacer"></span>
+      <span class="small" id="tip"></span>
+    </div>
+    <div id="status" class="status hide"></div>
+    <div id="error" class="err hide"></div>
+  </div>
+
+  <div id="flagsBox" class="flags hide"></div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab active" data-t="chart">Chart entry</button>
+    <button class="tab" data-t="referral">Referral letter</button>
+    <button class="tab" data-t="instr">Patient instructions</button>
+  </div>
+
+  <div id="results" class="hide">
+    <div class="card out" data-p="chart">
+      <div class="out-head"><h2>Chart entry</h2><button data-copy="chartOut">Copy</button></div>
+      <textarea id="chartOut"></textarea>
+    </div>
+    <div class="card out" data-p="referral">
+      <div class="out-head"><h2>Referral letter</h2><button data-copy="referralOut">Copy</button></div>
+      <textarea id="referralOut"></textarea>
+    </div>
+    <div class="card out" data-p="instr">
+      <div class="out-head"><h2 id="instrTitle">Patient instructions</h2><button data-copy="instrOut">Copy</button></div>
+      <textarea id="instrOut"></textarea>
+    </div>
+  </div>
+  </div>
+
+  <div id="viewRx" class="hide">
+    <div class="banner"><b>The doctor decides every drug, dose and duration.</b> This page only formats what you enter into a clean prescription. It does not check doses or interactions. Patient details typed here stay on this page and are not sent anywhere. Use generic names where required.</div>
+
+    <div class="card">
+      <label>Prescriber (saved on this device)</label>
+      <div class="rxgrid">
+        <div><input id="pName" placeholder="Dr. Juan Dela Cruz, MD"></div>
+        <div><input id="pPrc" placeholder="PRC License No."></div>
+        <div><input id="pPtr" placeholder="PTR No."></div>
+        <div><input id="pS2" placeholder="S2 License No. (if needed)"></div>
+        <div class="wide"><input id="pClinic" placeholder="Clinic name, address, contact"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Patient (not saved)</label>
+      <div class="rxgrid">
+        <div class="wide"><input id="ptName" placeholder="Patient name"></div>
+        <div><input id="ptAge" placeholder="Age"></div>
+        <div><input id="ptSex" placeholder="Sex"></div>
+        <div><input id="ptDate" placeholder="Date"></div>
+        <div class="wide"><input id="ptAddr" placeholder="Address"></div>
+        <div class="wide"><input id="ptDx" placeholder="Diagnosis (optional, printed on the prescription)"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label>Medications</label>
+      <div id="rxRows"></div>
+      <div class="row">
+        <button id="addDrug">+ Add drug</button>
+        <button id="fromNote">Fill from visit note</button>
+        <span class="spacer"></span>
+        <span class="small">Fill from visit note uses the note on the other tab. Review every row after.</span>
+      </div>
+      <div id="rxStatus" class="status hide"></div>
+      <div id="rxErr" class="err hide"></div>
+    </div>
+
+    <div class="row" style="margin:0 0 16px"><button class="primary" id="fmtRx">Format prescription</button></div>
+
+    <div id="rxFlags" class="flags hide"></div>
+    <div class="card out hide" id="rxCard">
+      <div class="out-head"><h2>Prescription</h2><button data-copy="rxOut">Copy</button></div>
+      <textarea id="rxOut"></textarea>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const EXAMPLE = "45M, 3 days cough with yellow phlegm, fever 38.5, no SOB, no chest pain. NKDA. HTN on amlodipine 5 mg OD. BP 130/80, HR 92, RR 20, T 38.2, SpO2 96% RA. Lungs: crackles right base. Dx: community-acquired pneumonia, mild. Plan: amoxicillin-clavulanate 625 mg TID x 7 days, paracetamol 500 mg q6h PRN fever, CXR PA/lateral, CBC. Increase fluids, rest. Return if SOB or fever persists > 3 days. F/U 3 days.";
+
+let sample = null, dictation = null, busy = false, ctrl = null;
+
+// Remembered conveniences (doctor/clinic line and language), never patient data
+try {
+  $("sig").value = localStorage.getItem("kn_sig") || "";
+  $("lang").value = localStorage.getItem("kn_lang") || "English";
+} catch(e){}
+$("sig").addEventListener("input", () => { try{localStorage.setItem("kn_sig",$("sig").value)}catch(e){} });
+$("lang").addEventListener("change", () => { try{localStorage.setItem("kn_lang",$("lang").value)}catch(e){} });
+
+(async () => {
+  try { sample = await claude.use("sample"); } catch(e){ sample = null; }
+  if (!sample) { showErr("The AI part isn't available in this view. Open the page on its own link to use it."); $("go").disabled = true; }
+  try { dictation = await claude.use("dictation"); } catch(e){ dictation = null; }
+  if (dictation) setupMic();
+})();
+
+function showErr(m){ $("error").textContent = m; $("error").classList.remove("hide"); }
+function clearErr(){ $("error").classList.add("hide"); }
+function setStatus(m){ $("status").textContent = m || ""; $("status").classList.toggle("hide", !m); }
+
+function setupMic(){
+  const mic = $("mic"); mic.classList.remove("hide");
+  let base = "";
+  dictation.onState(({state}) => {
+    mic.classList.toggle("on", state === "listening");
+    mic.textContent = state === "listening" ? "Stop" : "Dictate";
+  });
+  dictation.onPartial(({text}) => { $("note").value = (base + " " + text).trim(); });
+  dictation.onFinal(({text}) => { base = ($("note").value.replace(/\s+$/,"") + " " + text).trim(); $("note").value = base; });
+  mic.addEventListener("click", () => {
+    if (mic.classList.contains("on")) { dictation.stop(); return; }
+    base = $("note").value.trim();
+    dictation.start().catch(err => { if (err && err.code === "not_granted") mic.classList.add("hide"); });
+  });
+}
+
+$("example").onclick = () => { $("note").value = EXAMPLE; };
+$("clear").onclick = () => { $("note").value = ""; $("results").classList.add("hide"); $("tabs").style.display=""; $("flagsBox").classList.add("hide"); clearErr(); setStatus(""); };
+
+// Mobile tabs
+function showTab(t){
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.t === t));
+  document.querySelectorAll(".out").forEach(p => p.classList.toggle("hide", window.innerWidth < 760 && p.dataset.p !== t));
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => showTab(b.dataset.t));
+window.addEventListener("resize", () => showTab(document.querySelector(".tab.active").dataset.t));
+
+document.querySelectorAll("[data-copy]").forEach(b => b.onclick = async () => {
+  const ta = $(b.dataset.copy);
+  try { await navigator.clipboard.writeText(ta.value); b.textContent = "Copied"; }
+  catch(e){ ta.focus(); ta.select(); b.textContent = "Press Ctrl+C"; }
+  setTimeout(() => b.textContent = "Copy", 1600);
+});
+
+function buildPrompt(note, lang, spec, sig){
+  return `You are a clinical documentation assistant for a doctor in the Philippines. From the visit note below, write three documents. You are drafting for the doctor to review, so never invent facts.
+
+RULES
+- Use only information present in the note. If something important is missing (for example allergies, vitals, duration, dose, patient name, date), do NOT make it up. Put a short placeholder in square brackets such as [patient name] or [date], and also list it in "missing".
+- Expand shorthand correctly (OD, BID, TID, q6h, PRN, NKDA, PA, CXR, CBC, F/U and so on). Keep drug names and doses exactly as written.
+- Do not add diagnoses, drugs or tests the doctor did not write. If you notice something in the note that looks unsafe or inconsistent (for example a dose or drug that doesn't match the diagnosis), do not change it; mention it in "missing" as a question for the doctor.
+- Write all dates and numbers as given.
+
+DOCUMENT 1, "chart": a concise SOAP chart entry in English with headings Subjective, Objective, Assessment, Plan. Use short lines. Medical English, standard abbreviations are fine.
+
+DOCUMENT 2, "referral": a professional referral letter in English. ${spec ? "Addressed to: " + spec + "." : "Address it to [receiving doctor / specialty]."} Include: reason for referral, brief history, pertinent findings, current assessment, treatment given so far, and what is being asked of the specialist. Close with "Thank you for seeing this patient." and sign off with ${sig ? sig : "[doctor name, license no.]"}. Keep it under 250 words.
+
+DOCUMENT 3, "instructions": plain-language instructions for the patient, written in ${lang}. Sixth-grade reading level, warm and respectful, short sentences, and use "po" style courtesy where natural for Tagalog or Bisaya. Sections: what you have, your medicines (name, how much, how often, how long, in everyday words, e.g. "umaga, tanghali, gabi" or equivalent in the chosen language), what to do at home, when to come back or go to the ER (warning signs), and follow-up date. Medicine names stay in their original form. If the language is English, keep it simple and friendly.
+
+Also return "missing": an array of short strings (in English) listing placeholders you left and any questions for the doctor. Use an empty array if none.
+
+Respond with ONLY a JSON object, no markdown fences, exactly these keys: {"chart": string, "referral": string, "instructions": string, "missing": string[]}. Inside strings use \\n for line breaks and plain text only.
+
+VISIT NOTE:
+"""
+${note}
+"""`;
+}
+
+$("go").onclick = async () => {
+  if (busy || !sample) return;
+  const note = $("note").value.trim();
+  clearErr();
+  if (note.length < 15) { showErr("Add a visit note first. Even a few lines is enough."); return; }
+  busy = true; $("go").disabled = true; $("go").textContent = "Writing...";
+  setStatus("Drafting the chart entry, referral letter and patient instructions. This takes about 15 to 30 seconds.");
+  ctrl = new AbortController();
+  try {
+    const lang = $("lang").value;
+    const res = await sample.json(buildPrompt(note, lang, $("spec").value.trim(), $("sig").value.trim()), { modelTier: "default", signal: ctrl.signal, cache: false });
+    if (!res || typeof res !== "object") throw new Error("Unexpected reply. Please try again.");
+    $("chartOut").value = String(res.chart || "");
+    $("referralOut").value = String(res.referral || "");
+    $("instrOut").value = String(res.instructions || "");
+    $("instrTitle").textContent = "Patient instructions (" + lang + ")";
+    const miss = Array.isArray(res.missing) ? res.missing.filter(Boolean) : [];
+    const box = $("flagsBox"); box.textContent = "";
+    if (miss.length) {
+      const t = document.createElement("b"); t.textContent = "Check before using:"; box.appendChild(t);
+      const ul = document.createElement("ul");
+      miss.forEach(m => { const li = document.createElement("li"); li.textContent = String(m); ul.appendChild(li); });
+      box.appendChild(ul); box.classList.remove("hide");
+    } else box.classList.add("hide");
+    $("results").classList.remove("hide");
+    $("tabs").style.display = window.innerWidth < 760 ? "flex" : "none";
+    showTab("chart");
+    setStatus("Done. Edit anything in the boxes below, then copy.");
+  } catch(err) {
+    const code = err && err.code;
+    if (code === "not_granted") showErr("Permission was declined, so nothing could be generated.");
+    else if (code === "rate_limited") showErr("Too many requests right now. Wait a minute and try again.");
+    else showErr((err && err.message) ? err.message : "Something went wrong. Please try again.");
+    setStatus("");
+  } finally {
+    busy = false; $("go").disabled = false; $("go").textContent = "Generate";
+  }
+};
+
+// ---------- Navigation ----------
+document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".navbtn").forEach(x => x.classList.toggle("active", x === b));
+  $("viewNotes").classList.toggle("hide", b.dataset.v !== "notes");
+  $("viewRx").classList.toggle("hide", b.dataset.v !== "rx");
+});
+
+// ---------- Prescription ----------
+const FREQ = [
+  ["", "Frequency"],
+  ["OD","Once a day (OD)"],["BID","2 times a day (BID)"],["TID","3 times a day (TID)"],["QID","4 times a day (QID)"],
+  ["q4h","Every 4 hours"],["q6h","Every 6 hours"],["q8h","Every 8 hours"],["q12h","Every 12 hours"],
+  ["HS","At bedtime (HS)"],["PRN","As needed (PRN)"],["STAT","Single dose now (STAT)"]
+];
+const FREQ_WORDS = {OD:"once a day",BID:"twice a day",TID:"3 times a day",QID:"4 times a day",q4h:"every 4 hours",q6h:"every 6 hours",q8h:"every 8 hours",q12h:"every 12 hours",HS:"at bedtime",PRN:"as needed",STAT:"as a single dose now"};
+const PER_DAY = {OD:1,BID:2,TID:3,QID:4,q4h:6,q6h:4,q8h:3,q12h:2,HS:1,STAT:1};
+
+for (const [k,id] of [["rx_name","pName"],["rx_prc","pPrc"],["rx_ptr","pPtr"],["rx_s2","pS2"],["rx_clinic","pClinic"]]) {
+  try { $(id).value = localStorage.getItem(k) || ""; } catch(e){}
+  $(id).addEventListener("input", () => { try{localStorage.setItem(k,$(id).value)}catch(e){} });
+}
+try { if (!$("pName").value && $("sig").value) $("pName").value = $("sig").value; } catch(e){}
+
+function mk(tag, cls, attrs){ const e = document.createElement(tag); if (cls) e.className = cls; Object.assign(e, attrs||{}); return e; }
+
+function addRow(d){
+  d = d || {};
+  const wrap = $("rxRows");
+  const row = mk("div","rxrow");
+  const head = mk("div","rxhead");
+  const title = mk("span"); head.appendChild(title);
+  head.appendChild(mk("span","spacer"));
+  const rm = mk("button","",{textContent:"Remove"}); rm.onclick = () => { row.remove(); renumber(); };
+  head.appendChild(rm);
+  row.appendChild(head);
+  const g = mk("div","rxgrid");
+  const f = (cls, ph, val, wide) => { const w = mk("div", wide ? "wide" : ""); const i = mk("input",cls,{placeholder:ph, value:val||""}); w.appendChild(i); g.appendChild(w); return i; };
+  f("r-gen","Generic name (e.g. Amoxicillin-clavulanate)", d.generic, true);
+  f("r-str","Strength and form (e.g. 625 mg tablet)", d.strength);
+  f("r-dose","Dose each time (e.g. 1 tablet)", d.dose);
+  const fw = mk("div"); const sel = mk("select","r-freq");
+  FREQ.forEach(([v,t]) => sel.appendChild(mk("option","",{value:v,textContent:t})));
+  sel.value = FREQ_WORDS[d.frequency] ? d.frequency : ""; fw.appendChild(sel); g.appendChild(fw);
+  f("r-days","Days (e.g. 7)", d.days);
+  f("r-qty","Quantity (blank = auto)", "");
+  f("r-extra","Extra directions (e.g. after meals)", d.instructions, true);
+  row.appendChild(g);
+  wrap.appendChild(row);
+  renumber();
+  return row;
+}
+function renumber(){ document.querySelectorAll(".rxrow").forEach((r,i) => r.querySelector(".rxhead span").textContent = "Drug " + (i+1)); }
+$("addDrug").onclick = () => addRow();
+addRow();
+
+function num(s){ const m = String(s||"").match(/^\s*(\d+(?:\.\d+)?)/); return m ? parseFloat(m[1]) : null; }
+
+$("fmtRx").onclick = () => {
+  const rows = [...document.querySelectorAll(".rxrow")].map(r => ({
+    gen: r.querySelector(".r-gen").value.trim(), str: r.querySelector(".r-str").value.trim(),
+    dose: r.querySelector(".r-dose").value.trim(), freq: r.querySelector(".r-freq").value,
+    days: r.querySelector(".r-days").value.trim(), qty: r.querySelector(".r-qty").value.trim(),
+    extra: r.querySelector(".r-extra").value.trim()
+  })).filter(r => r.gen || r.str || r.dose);
+  const missing = [];
+  const out = [];
+  const L = (t) => out.push(t);
+  const clinic = $("pClinic").value.trim(), pn = $("pName").value.trim();
+  if (clinic) L(clinic);
+  L(pn || "[Doctor name]");
+  const ids = [];
+  ids.push("PRC Lic. No.: " + ($("pPrc").value.trim() || "[____]"));
+  ids.push("PTR No.: " + ($("pPtr").value.trim() || "[____]"));
+  if ($("pS2").value.trim()) ids.push("S2 No.: " + $("pS2").value.trim());
+  L(ids.join("   "));
+  L("------------------------------------------");
+  L("Date: " + ($("ptDate").value.trim() || "[date]"));
+  L("Patient: " + ($("ptName").value.trim() || "[patient name]"));
+  const as = [$("ptAge").value.trim(), $("ptSex").value.trim()].filter(Boolean).join(" / ");
+  L("Age/Sex: " + (as || "[age / sex]"));
+  if ($("ptAddr").value.trim()) L("Address: " + $("ptAddr").value.trim());
+  if ($("ptDx").value.trim()) L("Dx: " + $("ptDx").value.trim());
+  L("");
+  L("Rx");
+  L("");
+  if (!rows.length) missing.push("No medications entered yet.");
+  rows.forEach((r,i) => {
+    const name = [r.gen, r.str].filter(Boolean).join(" ");
+    L((i+1) + ". " + (name || "[drug]"));
+    const d = r.dose || "";
+    const parts = [];
+    if (d) parts.push("Take " + d); else { parts.push("Take [dose]"); missing.push("Drug " + (i+1) + ": dose per intake"); }
+    if (r.freq) parts.push(FREQ_WORDS[r.freq]); else { parts.push("[frequency]"); missing.push("Drug " + (i+1) + ": frequency"); }
+    let sig = parts.join(" ");
+    if (r.days && r.freq !== "STAT") sig += " for " + r.days + (num(r.days) === 1 ? " day" : " days");
+    else if (r.freq !== "PRN" && r.freq !== "STAT") missing.push("Drug " + (i+1) + ": duration (days)");
+    L("   Sig: " + sig + ".");
+    let qty = r.qty;
+    if (!qty) {
+      const dn = num(d), dy = num(r.days), pd = PER_DAY[r.freq];
+      if (dn && dy && pd && r.freq !== "PRN") qty = String(Math.ceil(dn * pd * dy));
+      else if (r.freq === "STAT" && dn) qty = String(dn);
+    }
+    if (qty) L("   Disp: #" + qty); else { L("   Disp: #[qty]"); missing.push("Drug " + (i+1) + ": quantity"); }
+    if (r.extra) L("   Note: " + r.extra);
+    L("");
+  });
+  L("");
+  L("                              ____________________________");
+  L("                              " + (pn || "[Doctor name]"));
+  L("                              Signature over printed name");
+  $("rxOut").value = out.join("\n");
+  $("rxCard").classList.remove("hide");
+  const fb = $("rxFlags"); fb.textContent = "";
+  if (missing.length) {
+    const t = mk("b",""); t.textContent = "Check before using:"; fb.appendChild(t);
+    const ul = mk("ul"); missing.forEach(m => { const li = mk("li"); li.textContent = m; ul.appendChild(li); }); fb.appendChild(ul);
+    fb.classList.remove("hide");
+  } else fb.classList.add("hide");
+};
+
+$("fromNote").onclick = async () => {
+  const err = $("rxErr"), st = $("rxStatus"); err.classList.add("hide");
+  const note = $("note").value.trim();
+  if (!sample) { err.textContent = "The AI part isn't available in this view."; err.classList.remove("hide"); return; }
+  if (note.length < 15) { err.textContent = "Write the visit note on the Visit notes tab first."; err.classList.remove("hide"); return; }
+  const btn = $("fromNote"); btn.disabled = true; btn.textContent = "Reading...";
+  st.textContent = "Pulling out the medications the doctor wrote."; st.classList.remove("hide");
+  try {
+    const prompt = `Extract ONLY the medications that the doctor explicitly wrote in this visit note. Do not add, suggest, or change any drug, dose, frequency or duration. If a detail is not written, use an empty string. Keep drug names as written, but prefer the generic name if the note gives it.
+
+Return ONLY a JSON array, no markdown. Each item: {"generic": string, "strength": string (strength and form like "625 mg tablet", only if written), "dose": string (amount per intake like "1 tablet" or "500 mg", only if written), "frequency": one of "OD","BID","TID","QID","q4h","q6h","q8h","q12h","HS","PRN","STAT" or "", "days": string (number of days, only if written), "instructions": string (extra directions written, such as "after meals" or "PRN fever")}. If the note has no medications, return [].
+
+VISIT NOTE:
+"""
+${note}
+"""`;
+    const res = await sample.json(prompt, { modelTier: "default", cache: false });
+    const arr = Array.isArray(res) ? res : [];
+    if (!arr.length) { err.textContent = "No medications found in the note."; err.classList.remove("hide"); }
+    else {
+      const first = document.querySelector(".rxrow");
+      const empty = first && document.querySelectorAll(".rxrow").length === 1 && !first.querySelector(".r-gen").value && !first.querySelector(".r-dose").value;
+      if (empty) first.remove();
+      arr.forEach(d => addRow({generic:String(d.generic||""),strength:String(d.strength||""),dose:String(d.dose||""),frequency:String(d.frequency||""),days:String(d.days||""),instructions:String(d.instructions||"")}));
+      st.textContent = "Filled " + arr.length + " drug" + (arr.length>1?"s":"") + " from the note. Check every row against what you meant.";
+    }
+  } catch(e) {
+    err.textContent = (e && e.message) ? e.message : "Something went wrong. Please try again."; err.classList.remove("hide"); st.classList.add("hide");
+  } finally { btn.disabled = false; btn.textContent = "Fill from visit note"; }
+};
+</script>
+</body>
+</html>
