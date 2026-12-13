@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Klinika Notes</title>
-<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
+<meta name="claude:search" content="A writing assistant for clinicians. Type or dictate a short visit note and get a clean chart entry, a referral letter, plain-language patient instructions in English, Tagalog, Bisaya or Taglish, and a doctor's orders sheet. A second tab formats a prescription from drugs the doctor enters, and a third tab calculates IV drip rates and weight-based doses with ready order lines. Clean single-page tool with copy buttons, similar to a medical scribe or documentation helper.">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
@@ -60,6 +60,11 @@
   .rxhead .spacer{flex:1}
   .rxhead button{padding:4px 10px;font-size:12px}
   #rxOut{min-height:340px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;background:var(--card)}
+  .calcout{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg);font-size:14px;display:grid;gap:4px}
+  .calcout .big{font-size:20px;font-weight:700;color:var(--brand)}
+  .calcout .warn{color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:6px 10px}
+  .calcout .order{margin-top:6px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  .nav{flex-wrap:wrap}
   @media(min-width:760px){ .tabs{display:none!important} #results{display:grid;grid-template-columns:1fr;gap:0} }
 </style>
 </head>
@@ -76,6 +81,7 @@
   <div class="nav">
     <button class="navbtn active" data-v="notes">Visit notes</button>
     <button class="navbtn" data-v="rx">Prescription</button>
+    <button class="navbtn" data-v="drips">Drips &amp; doses</button>
     <span class="spacer" style="flex:1"></span>
     <button id="signout" class="hide" style="font-size:12px;padding:6px 12px">Sign out</button>
   </div>
@@ -152,6 +158,56 @@
       <textarea id="ordersOut" style="min-height:320px"></textarea>
     </div>
   </div>
+  </div>
+
+  <div id="viewDrips" class="hide">
+    <div class="banner"><b>Calculator only.</b> The doctor chooses the drug, dose and preparation. Check every result against your hospital protocol and the drug label before ordering. Preset preparations come from your own notes and still need confirming. Nothing on this tab is sent anywhere.</div>
+
+    <div class="card">
+      <div class="rxgrid">
+        <div><label for="dWt">Patient weight (kg)</label><input id="dWt" type="number" inputmode="decimal" min="0" step="0.1" placeholder="e.g. 50"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label for="dDrug">Continuous drip</label>
+      <select id="dDrug"></select>
+      <div class="rxgrid" style="margin-top:12px">
+        <div><label for="dName">Drug name</label><input id="dName"></div>
+        <div><label for="dUnit">Dose unit</label><select id="dUnit"></select></div>
+        <div><label for="dDose">Target dose</label><input id="dDose" type="number" inputmode="decimal" step="any" placeholder="Doctor enters"></div>
+        <div><label for="dAmt">Drug amount</label><input id="dAmt" type="number" inputmode="decimal" step="any"></div>
+        <div><label for="dAmtUnit">Amount unit</label><select id="dAmtUnit"><option>mg</option><option>mcg</option><option>g</option><option>units</option></select></div>
+        <div><label for="dDrugVol">Drug volume (cc)</label><input id="dDrugVol" type="number" inputmode="decimal" step="any"></div>
+        <div><label for="dDil">Diluent (cc)</label><input id="dDil" type="number" inputmode="decimal" step="any"></div>
+        <div><label for="dDilType">Diluent</label><input id="dDilType" placeholder="PNSS / D5W"></div>
+        <div><label for="dMin">Warn below</label><input id="dMin" type="number" inputmode="decimal" step="any" placeholder="optional"></div>
+        <div><label for="dMax">Warn above</label><input id="dMax" type="number" inputmode="decimal" step="any" placeholder="optional"></div>
+        <div class="wide"><label for="dRate">Check a running rate (cc/hr) — shows the dose it gives</label><input id="dRate" type="number" inputmode="decimal" step="any" placeholder="optional"></div>
+      </div>
+      <div id="dNote" class="flags hide" style="margin-top:12px"></div>
+      <div id="dOut" class="calcout"></div>
+      <div class="row">
+        <button id="dCopy">Copy order</button>
+        <button id="dAdd">Add to Doctor's orders</button>
+        <span class="spacer"></span>
+        <button id="dReset">Reset prep to notes</button>
+      </div>
+      <div class="small" id="dMsg"></div>
+    </div>
+
+    <div class="card">
+      <label for="cSel">Other computations</label>
+      <select id="cSel"></select>
+      <div id="cFields" class="rxgrid" style="margin-top:12px"></div>
+      <div id="cNote" class="flags hide" style="margin-top:12px"></div>
+      <div id="cOut" class="calcout"></div>
+      <div class="row">
+        <button id="cCopy">Copy order</button>
+        <button id="cAdd">Add to Doctor's orders</button>
+      </div>
+      <div class="small" id="cMsg"></div>
+    </div>
   </div>
 
   <div id="viewRx" class="hide">
@@ -367,11 +423,207 @@ $("codeGo").onclick = () => {
 $("codeIn").addEventListener("keydown", e => { if (e.key === "Enter") $("codeGo").click(); });
 $("signout").onclick = () => { try{localStorage.removeItem(CODE_KEY)}catch(e){} $("signout").classList.add("hide"); showGate(""); };
 
+// ---------- Drips & doses (pure math, nothing sent anywhere) ----------
+const DOSE_UNITS = ["mcg/kg/min","mcg/kg/hr","mcg/min","mg/hr","mg/kg/hr","units/min","units/hr","units/kg/hr"];
+const MASS = { g: 1e6, mg: 1e3, mcg: 1 };
+const DRIPS = [
+  { id:"norepi", name:"Norepinephrine", unit:"mcg/kg/min", amt:8, amtUnit:"mg", drugVol:8, dil:92, dilType:"PNSS", min:"", max:"",
+    note:"Your notes list two different norepinephrine ranges (0.2–2 and 0.3–3 mcg/kg/min). Set the range your hospital uses." },
+  { id:"dopa", name:"Dopamine", unit:"mcg/kg/min", amt:200, amtUnit:"mg", drugVol:5, dil:250, dilType:"D5W", min:5, max:20 },
+  { id:"dobu", name:"Dobutamine", unit:"mcg/kg/min", amt:250, amtUnit:"mg", drugVol:20, dil:30, dilType:"D5W", min:5, max:20 },
+  { id:"ntg", name:"Nitroglycerin", unit:"mcg/kg/min", amt:10, amtUnit:"mg", drugVol:1, dil:90, dilType:"PNSS", min:0.5, max:0.7,
+    note:"Your notes' example says 10 cc/hr gives 0.5 mcg/kg/min at 67 kg with 10 mg + 90 cc. The math gives about 18–20 cc/hr; 10 cc/hr is only about half that dose. Drug volume assumes the 10 mg/mL vial in your notes." },
+  { id:"nicard", name:"Nicardipine", unit:"mg/hr", amt:10, amtUnit:"mg", drugVol:"", dil:90, dilType:"PNSS", min:5, max:15,
+    note:"Enter the drug volume from your vial. Also check your notes: they say 5–10 cc/hr for 5–15 mg/hr, but 10 mg in about 100 cc is 0.1 mg/mL, so 5–15 mg/hr would be about 50–150 cc/hr. Confirm the prep your hospital uses." },
+  { id:"vaso", name:"Vasopressin (not fluid-restricted)", unit:"units/min", amt:50, amtUnit:"units", drugVol:2.5, dil:500, dilType:"PNSS", min:0.03, max:0.06 },
+  { id:"vasofr", name:"Vasopressin (fluid-restricted)", unit:"units/min", amt:100, amtUnit:"units", drugVol:5, dil:100, dilType:"PNSS", min:0.03, max:0.06 },
+  { id:"dexmed", name:"Dexmedetomidine", unit:"mcg/kg/hr", amt:200, amtUnit:"mcg", drugVol:2, dil:48, dilType:"PNSS", min:0.2, max:0.7 },
+  { id:"mida", name:"Midazolam", unit:"mg/hr", amt:15, amtUnit:"mg", drugVol:3, dil:47, dilType:"PNSS", min:"", max:"" },
+  { id:"ri", name:"Regular insulin", unit:"units/kg/hr", amt:100, amtUnit:"units", drugVol:1, dil:100, dilType:"PNSS", min:"", max:"" },
+  { id:"custom", name:"", unit:"mcg/kg/min", amt:"", amtUnit:"mg", drugVol:"", dil:"", dilType:"", min:"", max:"" }
+];
+const DFIELDS = ["dName","dUnit","dDose","dAmt","dAmtUnit","dDrugVol","dDil","dDilType","dMin","dMax"];
+const DKEYS   = ["name","unit","dose","amt","amtUnit","drugVol","dil","dilType","min","max"];
+
+function fmt(n, d){ if (!isFinite(n)) return "?"; const p = Math.pow(10, d==null?2:d); return String(Math.round(n*p)/p); }
+function fnum(v){ const x = parseFloat(v); return isFinite(x) ? x : null; }
+
+// Core math. Returns {conc, concUnit, perHour, rate, doseFromRate, error}
+function dripMath(o){
+  const [numU, ...rest] = o.unit.split("/");
+  const perKg = rest.includes("kg"), perMin = rest.includes("min");
+  const total = (fnum(o.drugVol)||0) + (fnum(o.dil)||0);
+  const amt = fnum(o.amt);
+  if (!amt || amt <= 0) return { error:"Enter the drug amount." };
+  if (!total) return { error:"Enter the drug and diluent volumes." };
+  let amtInDoseUnit;
+  if (numU === "units" || o.amtUnit === "units") {
+    if (numU !== o.amtUnit) return { error:"Amount unit and dose unit don't match (units vs mass)." };
+    amtInDoseUnit = amt;
+  } else amtInDoseUnit = amt * MASS[o.amtUnit] / MASS[numU];
+  const conc = amtInDoseUnit / total;                // dose-units per mL
+  const wt = fnum(o.wt);
+  if (perKg && !(wt > 0)) return { conc, concUnit:numU+"/mL", total, error:"Enter the patient's weight." };
+  const factor = (perKg ? wt : 1) * (perMin ? 60 : 1); // dose -> dose-units per hour
+  const res = { conc, concUnit:numU+"/mL", total, numU, perKg, perMin, factor };
+  const dose = fnum(o.dose);
+  if (dose != null && dose > 0) { res.perHour = dose * factor; res.rate = res.perHour / conc; }
+  const r = fnum(o.rate);
+  if (r != null && r > 0) res.doseFromRate = (r * conc) / factor;
+  return res;
+}
+
+function loadDrip(id, fromNotes){
+  const base = DRIPS.find(d => d.id === id);
+  let saved = null;
+  if (!fromNotes) { try { saved = JSON.parse(localStorage.getItem("kn_drip_" + id) || "null"); } catch(e){} }
+  const v = Object.assign({}, base, saved || {});
+  DFIELDS.forEach((f,i) => { $(f).value = v[DKEYS[i]] == null ? "" : v[DKEYS[i]]; });
+  if (fromNotes || !saved) $("dDose").value = "";
+  const n = $("dNote"); n.textContent = base.note || ""; n.classList.toggle("hide", !base.note);
+  renderDrip();
+}
+function saveDrip(){
+  const o = {}; DFIELDS.forEach((f,i) => o[DKEYS[i]] = $(f).value);
+  try { localStorage.setItem("kn_drip_" + $("dDrug").value, JSON.stringify(o)); } catch(e){}
+}
+let dripOrder = "";
+function renderDrip(){
+  const o = {}; DFIELDS.forEach((f,i) => o[DKEYS[i]] = $(f).value);
+  o.wt = $("dWt").value; o.rate = $("dRate").value;
+  const out = $("dOut"); out.textContent = ""; dripOrder = "";
+  const line = (t, cls) => { const d = mk("div", cls||""); d.textContent = t; out.appendChild(d); };
+  const m = dripMath(o);
+  const name = o.name.trim() || "[drug]";
+  if (m.conc != null) line(`Concentration: ${fmt(o.amt,3)} ${o.amtUnit} in ${fmt(m.total,1)} cc total = ${fmt(m.conc,4)} ${m.concUnit}`);
+  if (m.error) { line(m.error, "warn"); return; }
+  if (m.rate != null) {
+    const wtTxt = m.perKg ? ` × ${fmt(fnum(o.wt),1)} kg` : "";
+    line(`${fmt(fnum(o.dose),4)} ${o.unit}${wtTxt}${m.perMin ? " × 60 min" : ""} = ${fmt(m.perHour,2)} ${m.numU}/hr`);
+    line(`${fmt(m.perHour,2)} ÷ ${fmt(m.conc,4)} = ${fmt(m.rate,1)} cc/hr`, "big");
+    const lo = fnum(o.min), hi = fnum(o.max), dose = fnum(o.dose);
+    if ((lo != null && dose < lo) || (hi != null && dose > hi)) line(`Check: ${fmt(dose,4)} ${o.unit} is outside the range set here (${o.min || "–"} to ${o.max || "–"}).`, "warn");
+    const prep = `${fmt(fnum(o.amt),3)} ${o.amtUnit}${fnum(o.drugVol) ? " (" + fmt(fnum(o.drugVol),2) + " cc)" : ""} + ${fmt(fnum(o.dil)||0,1)} cc ${o.dilType || "[diluent]"}`;
+    dripOrder = `Start ${name} drip ${prep} to run at ${fmt(m.rate,1)} cc/hr (${fmt(dose,4)} ${o.unit}${m.perKg ? ", wt " + fmt(fnum(o.wt),1) + " kg" : ""}).`;
+    line("Order: " + dripOrder, "order");
+  } else line("Enter a target dose to get the rate.", "small");
+  if (m.doseFromRate != null) line(`At ${fmt(fnum(o.rate),1)} cc/hr this prep gives ${fmt(m.doseFromRate,3)} ${o.unit}.`);
+}
+
+(function initDrips(){
+  DRIPS.forEach(d => $("dDrug").appendChild(mk("option","",{value:d.id, textContent: d.id === "custom" ? "Custom drug…" : d.name})));
+  DOSE_UNITS.forEach(u => $("dUnit").appendChild(mk("option","",{value:u, textContent:u})));
+  try { $("dWt").value = ""; } catch(e){}
+  $("dDrug").onchange = () => loadDrip($("dDrug").value, false);
+  DFIELDS.forEach(f => $(f).addEventListener("input", () => { saveDrip(); renderDrip(); }));
+  DFIELDS.forEach(f => $(f).addEventListener("change", () => { saveDrip(); renderDrip(); }));
+  ["dWt","dRate"].forEach(f => $(f).addEventListener("input", () => { renderDrip(); renderCalc(); }));
+  $("dReset").onclick = () => { try{ localStorage.removeItem("kn_drip_" + $("dDrug").value); }catch(e){} loadDrip($("dDrug").value, true); };
+  $("dCopy").onclick = () => copyText(dripOrder, $("dMsg"));
+  $("dAdd").onclick = () => addOrder(dripOrder, $("dMsg"));
+  loadDrip("norepi", false);
+})();
+
+// ---------- Other computations ----------
+const CALCS = [
+  { id:"bicarb", name:"Bicarbonate correction (deficit)", fields:[
+      ["actual","Actual HCO3 (mEq/L)",""],["desired","Desired HCO3 (mEq/L)",""],["vial","NaHCO3 vial (mEq/mL)","1"],
+      ["fvol","24-h fluid volume (cc)",""],["ftype","24-h fluid","D5W/PNSS"]],
+    run(v, wt){
+      const a=fnum(v.actual), d=fnum(v.desired), s=fnum(v.vial)||1;
+      if (a==null || d==null) return { error:"Enter actual and desired HCO3." };
+      if (d <= a) return { error:"Desired HCO3 must be higher than actual." };
+      const def=(d-a)*wt*0.4, half=def/2;
+      return { lines:[`Deficit = (${fmt(d,1)} − ${fmt(a,1)}) × ${fmt(wt,1)} kg × 0.4 = ${fmt(def,1)} mEq`, `Correct half now: ${fmt(half,1)} mEq = ${fmt(half/s,1)} cc of ${fmt(s,2)} mEq/mL`],
+        order:`NaHCO3 ${fmt(half,1)} mEq (${fmt(half/s,1)} cc), 1:1 dilution, IV bolus now. Then ${v.ftype || "[fluid]"} ${fnum(v.fvol) ? fmt(fnum(v.fvol),0) : "[___]"} cc + NaHCO3 ${fmt(half,1)} mEq to run in 24 hours.` };
+    } },
+  { id:"maint", name:"Maintenance fluids (Holliday-Segar)", fields:[["ftype","Fluid","[fluid]"]],
+    run(v, wt){
+      const day = Math.min(wt,10)*100 + Math.min(Math.max(wt-10,0),10)*50 + Math.max(wt-20,0)*20;
+      return { lines:[`First 10 kg × 100 + next 10 kg × 50 + each kg over 20 × 20 = ${fmt(day,0)} cc/day`, `${fmt(day,0)} ÷ 24 = ${fmt(day/24,1)} cc/hr`],
+        order:`IVF ${v.ftype || "[fluid]"} ${fmt(day,0)} cc/day at ${fmt(day/24,1)} cc/hr (Holliday-Segar, wt ${fmt(wt,1)} kg).` };
+    } },
+  { id:"parkland", name:"Burns: Parkland formula", fields:[["tbsa","% TBSA burned",""]],
+    run(v, wt){
+      const t=fnum(v.tbsa); if (!(t>0)) return { error:"Enter % TBSA." };
+      const tot=4*t*wt, h=tot/2;
+      return { lines:[`4 cc × ${fmt(t,1)}% × ${fmt(wt,1)} kg = ${fmt(tot,0)} cc in 24 h`, `First 8 h: ${fmt(h,0)} cc (${fmt(h/8,0)} cc/hr). Next 16 h: ${fmt(h,0)} cc (${fmt(h/16,0)} cc/hr)`],
+        order:`Lactated Ringer's ${fmt(tot,0)} cc over 24 h from time of burn: ${fmt(h,0)} cc over the first 8 h (${fmt(h/8,0)} cc/hr), then ${fmt(h,0)} cc over the next 16 h (${fmt(h/16,0)} cc/hr).` };
+    } },
+  { id:"phenytoin", name:"Phenytoin loading dose", fields:[["mgkg","mg/kg","15"],["mins","Run over (minutes)","30"]],
+    run(v, wt){
+      const mk_=fnum(v.mgkg), m=fnum(v.mins); if (!(mk_>0)) return { error:"Enter mg/kg." };
+      const dose=mk_*wt, lines=[`${fmt(mk_,1)} mg/kg × ${fmt(wt,1)} kg = ${fmt(dose,0)} mg`], warn=[];
+      if (m>0) { lines.push(`${fmt(dose,0)} mg over ${fmt(m,0)} min = ${fmt(dose/m,1)} mg/min`); if (dose/m > 50) warn.push("Above 50 mg/min, the commonly cited adult maximum infusion rate. Check before ordering."); }
+      return { lines, warn, order:`Phenytoin ${fmt(dose,0)} mg, 1:1 dilution with PNSS, IV to run in ${m>0 ? fmt(m,0) : "[__]"} mins.` };
+    } },
+  { id:"mannitol", name:"Mannitol", fields:[["gkg","g/kg (your notes: 0.5–1)",""],["pct","Concentration (%)","20"]],
+    run(v, wt){
+      const g=fnum(v.gkg), p=fnum(v.pct); if (!(g>0) || !(p>0)) return { error:"Enter g/kg and concentration." };
+      const grams=g*wt, cc=grams/(p/100), warn=[];
+      if (g<0.5 || g>1) warn.push("Outside the 0.5–1 g/kg range in your notes.");
+      return { lines:[`${fmt(g,2)} g/kg × ${fmt(wt,1)} kg = ${fmt(grams,1)} g`, `${fmt(grams,1)} g ÷ ${fmt(p,1)}% = ${fmt(cc,0)} cc`], warn,
+        order:`Mannitol ${fmt(p,1)}% ${fmt(cc,0)} cc (${fmt(grams,1)} g) IV [rate / frequency].` };
+    } }
+];
+let calcOrder = "";
+function buildCalc(){
+  const c = CALCS.find(x => x.id === $("cSel").value), box = $("cFields"); box.textContent = "";
+  c.fields.forEach(([k,label,def]) => {
+    const w = mk("div"); const l = mk("label","",{textContent:label}); l.htmlFor = "cf_"+k;
+    const i = mk("input","",{id:"cf_"+k, value:def}); i.addEventListener("input", renderCalc);
+    w.appendChild(l); w.appendChild(i); box.appendChild(w);
+  });
+  renderCalc();
+}
+function renderCalc(){
+  const c = CALCS.find(x => x.id === $("cSel").value); if (!c) return;
+  const v = {}; c.fields.forEach(([k]) => v[k] = ($("cf_"+k)||{}).value || "");
+  const out = $("cOut"); out.textContent = ""; calcOrder = "";
+  const line = (t, cls) => { const d = mk("div", cls||""); d.textContent = t; out.appendChild(d); };
+  const wt = fnum($("dWt").value);
+  if (!(wt > 0)) { line("Enter the patient's weight at the top.", "warn"); return; }
+  const r = c.run(v, wt);
+  if (r.error) { line(r.error, "warn"); return; }
+  r.lines.forEach(t => line(t));
+  (r.warn||[]).forEach(t => line(t, "warn"));
+  calcOrder = r.order; line("Order: " + calcOrder, "order");
+}
+(function initCalcs(){
+  CALCS.forEach(c => $("cSel").appendChild(mk("option","",{value:c.id, textContent:c.name})));
+  $("cSel").onchange = buildCalc;
+  $("cCopy").onclick = () => copyText(calcOrder, $("cMsg"));
+  $("cAdd").onclick = () => addOrder(calcOrder, $("cMsg"));
+  buildCalc();
+})();
+
+async function copyText(t, msgEl){
+  if (!t) { msgEl.textContent = "Nothing to copy yet."; return; }
+  try { await navigator.clipboard.writeText(t); msgEl.textContent = "Copied."; } catch(e){ msgEl.textContent = "Copy blocked here. Select the order text and copy it."; }
+  setTimeout(() => msgEl.textContent = "", 2500);
+}
+function addOrder(t, msgEl){
+  if (!t) { msgEl.textContent = "Finish the calculation first."; return; }
+  const ta = $("ordersOut");
+  if (!ta.value.trim()) ta.value = "DOCTOR'S ORDERS\nDate/Time: [date/time]\nPatient: [patient name]\n\n____________________\n" + ($("sig").value.trim() || "[Doctor name], MD");
+  const nums = (ta.value.match(/^\s*(\d+)\.\s/gm) || []).map(s => parseInt(s, 10));
+  const n = (nums.length ? Math.max(...nums) : 0) + 1;
+  const sigIdx = ta.value.lastIndexOf("____________________");
+  if (sigIdx >= 0) {
+    const before = ta.value.slice(0, sigIdx).replace(/\s*$/, "\n");
+    ta.value = before + n + ". " + t + "\n\n" + ta.value.slice(sigIdx);
+  } else ta.value = ta.value.replace(/\s*$/, "\n") + n + ". " + t + "\n";
+  $("results").classList.remove("hide");
+  msgEl.textContent = `Added as order ${n}. It's in Doctor's orders on the Visit notes tab.`;
+  setTimeout(() => msgEl.textContent = "", 4000);
+}
+
 // ---------- Navigation ----------
 document.querySelectorAll(".navbtn").forEach(b => b.onclick = () => {
   document.querySelectorAll(".navbtn").forEach(x => x.classList.toggle("active", x === b));
   $("viewNotes").classList.toggle("hide", b.dataset.v !== "notes");
   $("viewRx").classList.toggle("hide", b.dataset.v !== "rx");
+  $("viewDrips").classList.toggle("hide", b.dataset.v !== "drips");
 });
 
 // ---------- Prescription ----------
